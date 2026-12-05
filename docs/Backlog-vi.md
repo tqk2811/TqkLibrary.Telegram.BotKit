@@ -37,27 +37,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: sai người nhập liệu, có thể ghi dữ liệu của B vào luồng của A. Có cách tránh bằng `CacheKeyBuilder`, nhưng mặc định nên gồm cả `TelegramUserId` (hoặc ghi rõ trong doc và demo).
 - **Ngày ghi**: 2026-11-30
 
-### [Thấp] StartAsync lỗi giữa chừng để lại trạng thái dở
-
-- **Vấn đề**: `_dispatcher` được gán trước `SetWebhook`/`DeleteWebhook`, `_cts` tạo trước `DeleteWebhook`. Bước sau ném lỗi thì `IsRunning = false` nhưng `ProcessUpdateAsync` vẫn chạy được, `_cts` không bị dispose (lần start sau tạo cái mới đè lên).
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/TelegramBotHost.cs:61-99`, `src/TqkLibrary.Telegram.BotKit/TelegramBotHost.cs:231-236`.
-- **Vì sao**: rò `CancellationTokenSource` và xử lý update cho bot chưa start xong.
-- **Ngày ghi**: 2026-11-30
-
-### [Thấp] `TelegramBotHost.StartAsync`/`StopAsync` không chống gọi đồng thời
-
-- **Vấn đề**: chỉ kiểm `if (IsRunning) return;` không khoá; hai lời gọi `StartAsync` song song trên cùng host (public API, `GetHost(token)`) đều đi qua, tạo hai dispatcher, hai vòng `ReceiveAsync` (Telegram trả 409 Conflict) và `_cts` cũ bị đè, rò.
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/TelegramBotHost.cs:61-99`, `src/TqkLibrary.Telegram.BotKit/TelegramBotHost.cs:106-144`.
-- **Vì sao**: collection có chống trùng qua `Lazy`, còn gọi thẳng host thì không. Nên bọc start/stop bằng `SemaphoreSlim(1)`.
-- **Ngày ghi**: 2026-11-30
-
-### [Thấp] Webhook đã `StopAsync` vẫn nhận và xử lý update
-
-- **Vấn đề**: `StopAsync` không xoá `_dispatcher`, còn `ProcessUpdateAsync` chỉ kiểm `_dispatcher is null`, nên host đã dừng (nhưng app vẫn giữ tham chiếu) vẫn chạy handler.
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/TelegramBotHost.cs:106-144`, `src/TqkLibrary.Telegram.BotKit/TelegramBotHost.cs:231-236`.
-- **Vì sao**: trái hợp đồng "stopped". Nên kiểm `IsRunning` trong `ProcessUpdateAsync` hoặc gán `_dispatcher = null` khi stop.
-- **Ngày ghi**: 2026-11-30
-
 ### [Thấp] Async chat-state loader dùng chung chạy bằng scope và token của người gọi đầu tiên
 
 - **Vấn đề**: `_inFlight` là `static`, `Lazy` bắt `_sp` (scoped provider) và `cancellationToken` của bootstrapper đầu tiên. Khi `PerChatSerialize = false`, update thứ hai chờ chung Task: update đầu bị huỷ thì update sau cũng lỗi; factory resolve service từ scope của update đầu. Map `static` còn dùng chung giữa nhiều `ServiceProvider` (vd test).

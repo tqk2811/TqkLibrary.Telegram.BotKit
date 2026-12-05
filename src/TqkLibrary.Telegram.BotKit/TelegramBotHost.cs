@@ -18,9 +18,13 @@ namespace TqkLibrary.Telegram.BotKit
         readonly ILogger<TelegramBotHost> _logger;
         readonly string? _webhookUrl;
 
-        BotUpdateDispatcher? _dispatcher;
+        // Non-null only while running; read lock-free by ProcessUpdateAsync on webhook threads.
+        volatile BotUpdateDispatcher? _dispatcher;
         CancellationTokenSource? _cts;
         Task? _receiveTask;
+        // Serializes StartAsync/StopAsync. Never disposed: SemaphoreSlim holds no unmanaged
+        // resource unless AvailableWaitHandle is touched, and disposing would break late callers.
+        readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
         /// <summary>Telegram UserId of the bot — populated after a successful <see cref="StartAsync"/>.</summary>
         public long BotId { get; private set; }
@@ -60,88 +64,115 @@ namespace TqkLibrary.Telegram.BotKit
         /// </summary>
         public async Task StartAsync(CancellationToken cancellationToken = default)
         {
-            if (IsRunning) return;
-
-            User me = await _botClient.GetMe(cancellationToken);
-            BotId = me.Id;
-
-            _dispatcher = new BotUpdateDispatcher(
-                _botClient, _token, BotId,
-                _serviceProvider, _registry,
-                _loggerFactory,
-                botUsername: me.Username);
-
-            TelegramBotKitOptions? kitOptions = _serviceProvider.GetService<TelegramBotKitOptions>();
-            IEnumerable<UpdateType>? allowedUpdates = kitOptions?.AllowedUpdates;
-
-            if (_webhookUrl is not null)
+            // Serialize start/stop: two concurrent StartAsync calls on the same host would otherwise
+            // both pass the IsRunning check, create two dispatchers and two polling loops (409 from
+            // Telegram) and leak the first CancellationTokenSource.
+            await _lifecycleLock.WaitAsync(cancellationToken);
+            try
             {
-                await _botClient.SetWebhook(
-                    _webhookUrl,
-                    allowedUpdates: allowedUpdates,
-                    secretToken: WebhookPath,
-                    cancellationToken: cancellationToken);
-                _logger.LogInformation("Bot {BotId} (@{Username}) webhook set: {Url}", BotId, me.Username, _webhookUrl);
+                if (IsRunning) return;
+
+                User me = await _botClient.GetMe(cancellationToken);
+                BotId = me.Id;
+
+                // Published to _dispatcher only after every Telegram call succeeded, so a failed
+                // start leaves the host fully stopped (ProcessUpdateAsync keeps rejecting updates).
+                BotUpdateDispatcher dispatcher = new(
+                    _botClient, _token, BotId,
+                    _serviceProvider, _registry,
+                    _loggerFactory,
+                    botUsername: me.Username);
+
+                TelegramBotKitOptions? kitOptions = _serviceProvider.GetService<TelegramBotKitOptions>();
+                IEnumerable<UpdateType>? allowedUpdates = kitOptions?.AllowedUpdates;
+
+                if (_webhookUrl is not null)
+                {
+                    await _botClient.SetWebhook(
+                        _webhookUrl,
+                        allowedUpdates: allowedUpdates,
+                        secretToken: WebhookPath,
+                        cancellationToken: cancellationToken);
+                    _logger.LogInformation("Bot {BotId} (@{Username}) webhook set: {Url}", BotId, me.Username, _webhookUrl);
+                }
+                else
+                {
+                    await _botClient.DeleteWebhook(dropPendingUpdates: true, cancellationToken: cancellationToken);
+                    // CTS created only after the last call that can throw, so a failed start doesn't leak it.
+                    _cts = new CancellationTokenSource();
+                    // ReceiveAsync (vs fire-and-forget StartReceiving) returns the polling Task so
+                    // StopAsync can await it before disposing the CTS — otherwise an in-flight handler
+                    // touching _cts.Token after Dispose would throw ObjectDisposedException.
+                    _receiveTask = _botClient.ReceiveAsync(
+                        updateHandler: (IUpdateHandler)dispatcher,
+                        receiverOptions: new ReceiverOptions { AllowedUpdates = allowedUpdates?.ToArray() },
+                        cancellationToken: _cts.Token);
+                    _logger.LogInformation("Bot {BotId} (@{Username}) started polling", BotId, me.Username);
+                }
+                _dispatcher = dispatcher;
+                IsRunning = true;
             }
-            else
+            finally
             {
-                _cts = new CancellationTokenSource();
-                await _botClient.DeleteWebhook(dropPendingUpdates: true, cancellationToken: cancellationToken);
-                // ReceiveAsync (vs fire-and-forget StartReceiving) returns the polling Task so
-                // StopAsync can await it before disposing the CTS — otherwise an in-flight handler
-                // touching _cts.Token after Dispose would throw ObjectDisposedException.
-                _receiveTask = _botClient.ReceiveAsync(
-                    updateHandler: (IUpdateHandler)_dispatcher,
-                    receiverOptions: new ReceiverOptions { AllowedUpdates = allowedUpdates?.ToArray() },
-                    cancellationToken: _cts.Token);
-                _logger.LogInformation("Bot {BotId} (@{Username}) started polling", BotId, me.Username);
+                _lifecycleLock.Release();
             }
-            IsRunning = true;
         }
 
         /// <summary>
         /// Stops the bot.
         /// Webhook mode → deletes the webhook on Telegram.
         /// Polling mode → cancels the StartReceiving token.
+        /// After this returns, <see cref="ProcessUpdateAsync"/> rejects updates until the next start.
         /// </summary>
         public async Task StopAsync()
         {
-            if (!IsRunning) return;
+            await _lifecycleLock.WaitAsync();
+            try
+            {
+                if (!IsRunning) return;
 
-            if (IsWebhookMode)
-            {
-                try
+                // Stop accepting webhook updates first: a stopped host must not run handlers.
+                _dispatcher = null;
+
+                if (IsWebhookMode)
                 {
-                    await _botClient.DeleteWebhook(cancellationToken: default);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Bot {BotId}: failed to delete webhook on stop", BotId);
-                }
-            }
-            else if (_cts is not null)
-            {
-#if NET8_0_OR_GREATER
-                await _cts.CancelAsync();
-#else
-                _cts.Cancel();
-#endif
-                if (_receiveTask is not null)
-                {
-                    try { await _receiveTask; }
-                    catch (OperationCanceledException) { /* expected on cancel */ }
+                    try
+                    {
+                        await _botClient.DeleteWebhook(cancellationToken: default);
+                    }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning(ex, "Bot {BotId}: polling task ended with exception during stop", BotId);
+                        _logger.LogWarning(ex, "Bot {BotId}: failed to delete webhook on stop", BotId);
                     }
-                    _receiveTask = null;
                 }
-                _cts.Dispose();
-                _cts = null;
-            }
+                else if (_cts is not null)
+                {
+#if NET8_0_OR_GREATER
+                    await _cts.CancelAsync();
+#else
+                    _cts.Cancel();
+#endif
+                    if (_receiveTask is not null)
+                    {
+                        try { await _receiveTask; }
+                        catch (OperationCanceledException) { /* expected on cancel */ }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Bot {BotId}: polling task ended with exception during stop", BotId);
+                        }
+                        _receiveTask = null;
+                    }
+                    _cts.Dispose();
+                    _cts = null;
+                }
 
-            IsRunning = false;
-            _logger.LogInformation("Bot {BotId} stopped", BotId);
+                IsRunning = false;
+                _logger.LogInformation("Bot {BotId} stopped", BotId);
+            }
+            finally
+            {
+                _lifecycleLock.Release();
+            }
         }
 
         /// <summary>
@@ -231,9 +262,10 @@ namespace TqkLibrary.Telegram.BotKit
         /// </summary>
         public Task ProcessUpdateAsync(Update update, CancellationToken cancellationToken = default)
         {
-            if (_dispatcher is null)
+            BotUpdateDispatcher? dispatcher = _dispatcher;
+            if (dispatcher is null)
                 throw new InvalidOperationException($"Bot {BotId} is not started.");
-            return _dispatcher.HandleUpdateAsync(_botClient, update, cancellationToken);
+            return dispatcher.HandleUpdateAsync(_botClient, update, cancellationToken);
         }
 
         public async ValueTask DisposeAsync()
