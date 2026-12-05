@@ -2,13 +2,6 @@
 
 Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, vị trí, vì sao nên làm, ngày ghi. Xử lý xong thì xoá mục trong cùng commit.
 
-### [Vừa] Lệnh /cmd@BotKhac trong nhóm vẫn bị bot này xử lý
-
-- **Vấn đề**: `ParseCommand` cắt bỏ phần `@botname` nhưng không so với username của bot hiện tại. Trong nhóm có nhiều bot, `/start@OtherBot` cũng chạy handler `/start` của bot này.
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/BotUpdateDispatcher.cs:413-429`.
-- **Vì sao**: sai hành vi Telegram (lệnh có hậu tố chỉ dành cho bot được nhắc), gây trả lời trùng/hành động ngoài ý muốn. Cần lưu username lấy từ `GetMe` và bỏ qua lệnh nhắc bot khác.
-- **Ngày ghi**: 2026-11-30
-
 ### [Vừa] Token hủy của người gọi đầu tiên hủy luôn lượt start dùng chung
 
 - **Vấn đề**: `Lazy` bọc `StartHostAsync(t, webhookBaseUrl, cancellationToken)` với token của người gọi ĐẦU TIÊN. Người gọi đó hủy thì lượt start (GetMe/SetWebhook) bị hủy, mọi người gọi khác đang chờ cùng Task đều nhận lỗi; trái với chú thích ở dòng 77-80 nói lượt start vẫn chạy tiếp cho người khác. Người gọi sau truyền `webhookBaseUrl` khác cũng bị bỏ qua im lặng.

@@ -19,6 +19,8 @@ namespace TqkLibrary.Telegram.BotKit
         readonly TelegramBotClient _bot;
         readonly string _botToken;
         readonly long _botId;
+        // Bot's own @username (from GetMe). Used to drop "/cmd@OtherBot" in groups; null = accept any mention.
+        readonly string? _botUsername;
         readonly IServiceProvider _serviceProvider;
         readonly ModuleActionRegistry _registry;
         readonly ILoggerFactory _loggerFactory;
@@ -41,9 +43,11 @@ namespace TqkLibrary.Telegram.BotKit
             long botId,
             IServiceProvider serviceProvider,
             ModuleActionRegistry registry,
-            ILoggerFactory loggerFactory)
+            ILoggerFactory loggerFactory,
+            string? botUsername = null)
         {
             _bot = bot;
+            _botUsername = botUsername;
             _botToken = botToken;
             _botId = botId;
             _serviceProvider = serviceProvider;
@@ -204,12 +208,21 @@ namespace TqkLibrary.Telegram.BotKit
             string? text = message.Text?.Trim();
             if (text is { Length: > 0 } && text[0] == '/')
             {
-                ParseCommand(text, out string commandName, out string? commandArgs);
+                ParseCommand(text, out string commandName, out string? commandArgs, out string? botMention);
                 if (commandName.Length == 0)
                 {
                     // Malformed leading '/' (e.g. "/   abc" or "/@bot abc"): swallow at debug
                     // level instead of letting DispatchCommand emit a misleading "/ not found" warning.
                     _logger.LogDebug("Bot {BotId}: ignoring malformed command text '{Text}'", _botId, text);
+                    return;
+                }
+                // "/cmd@OtherBot" in a group is addressed to another bot — Telegram usernames are
+                // case-insensitive, so compare with OrdinalIgnoreCase.
+                if (botMention is not null
+                    && _botUsername is not null
+                    && !string.Equals(botMention, _botUsername, StringComparison.OrdinalIgnoreCase))
+                {
+                    _logger.LogDebug("Bot {BotId}: ignoring /{Command} addressed to @{Mention}", _botId, commandName, botMention);
                     return;
                 }
                 await DispatchCommandAsync(services, ctx, commandName, commandArgs, update, message, cancellationToken);
@@ -411,6 +424,11 @@ namespace TqkLibrary.Telegram.BotKit
         /// (with leading whitespace trimmed); null when there are no args.
         /// </summary>
         internal static void ParseCommand(string text, out string commandName, out string? commandArgs)
+            => ParseCommand(text, out commandName, out commandArgs, out _);
+
+        /// <inheritdoc cref="ParseCommand(string, out string, out string?)"/>
+        /// <param name="botMention">The <c>botname</c> after '@' in the command head, or null when absent.</param>
+        internal static void ParseCommand(string text, out string commandName, out string? commandArgs, out string? botMention)
         {
             string raw = text.TrimStart('/');
             // Telegram users often put a newline (or tab) right after the command; split on any
@@ -423,6 +441,7 @@ namespace TqkLibrary.Telegram.BotKit
             string head = spaceIdx < 0 ? raw : raw[..spaceIdx];
             int atIdx = head.IndexOf('@');
             commandName = atIdx < 0 ? head : head[..atIdx];
+            botMention = atIdx < 0 ? null : head[(atIdx + 1)..];
             if (spaceIdx < 0)
             {
                 commandArgs = null;

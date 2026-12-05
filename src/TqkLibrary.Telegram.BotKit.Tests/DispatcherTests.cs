@@ -392,6 +392,55 @@ public class BotUpdateDispatcherTests
         Assert.AreEqual("abc", args);
     }
 
+    static (BotUpdateDispatcher dispatcher, InvokerCaptureService capture) CreateRoutingDispatcher(string? botUsername)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(NullLogger<>));
+        services.AddMemoryCache();
+        services.AddSingleton<InvokerCaptureService>();
+        services.AddScoped<UpdateContextHolder>();
+        services.AddScoped<IUpdateContext>(sp => sp.GetRequiredService<UpdateContextHolder>());
+        IServiceProvider sp = services.BuildServiceProvider();
+        var registry = ModuleActionRegistry.ForTests(typeof(InvokerFixtureCommand));
+        var d = new BotUpdateDispatcher(
+            bot: null!, botToken: "fake", botId: 1,
+            serviceProvider: sp, registry: registry,
+            loggerFactory: NullLoggerFactory.Instance,
+            botUsername: botUsername);
+        return (d, sp.GetRequiredService<InvokerCaptureService>());
+    }
+
+    static Update CommandUpdate(string text) => new()
+    {
+        Id = 1,
+        Message = new Message
+        {
+            Id = 1,
+            Text = text,
+            Chat = new Chat { Id = 555, Type = ChatType.Group },
+            From = new User { Id = 777, FirstName = "u" },
+        },
+    };
+
+    [TestMethod]
+    public async Task Command_MentioningOtherBot_IsIgnored()
+    {
+        var (d, capture) = CreateRoutingDispatcher("MyBot");
+        await d.HandleUpdateAsync(null!, CommandUpdate("/cmd@OtherBot"), default);
+        Assert.AreEqual(0, capture.Captured.Count, "Command addressed to another bot must not run.");
+    }
+
+    [TestMethod]
+    [DataRow("/cmd@MyBot")]
+    [DataRow("/cmd@mybot")]
+    [DataRow("/cmd")]
+    public async Task Command_ForThisBotOrWithoutMention_Runs(string text)
+    {
+        var (d, capture) = CreateRoutingDispatcher("MyBot");
+        await d.HandleUpdateAsync(null!, CommandUpdate(text), default);
+        Assert.AreEqual(2, capture.Captured.Count);
+    }
+
     [TestMethod]
     [DataRow("/start\nabc def")]
     [DataRow("/start\tabc def")]

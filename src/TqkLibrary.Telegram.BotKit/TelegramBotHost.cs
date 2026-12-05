@@ -68,7 +68,8 @@ namespace TqkLibrary.Telegram.BotKit
             _dispatcher = new BotUpdateDispatcher(
                 _botClient, _token, BotId,
                 _serviceProvider, _registry,
-                _loggerFactory);
+                _loggerFactory,
+                botUsername: me.Username);
 
             TelegramBotKitOptions? kitOptions = _serviceProvider.GetService<TelegramBotKitOptions>();
             IEnumerable<UpdateType>? allowedUpdates = kitOptions?.AllowedUpdates;
