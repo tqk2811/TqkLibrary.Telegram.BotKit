@@ -36,3 +36,10 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vị trí**: `src/TqkLibrary.Telegram.BotKit/BotKitChatStateExtensions.cs:149-210`.
 - **Vì sao**: lỗi lan chéo giữa các update. Nên chạy loader với token không gắn caller (mỗi caller `WaitAsync` token riêng) và giữ map ở singleton thay vì `static`.
 - **Ngày ghi**: 2026-11-30
+
+### [Thấp] Huỷ khi dừng bot bị log thành lỗi
+
+- **Vấn đề**: `HandleUpdateAsync` bắt mọi `Exception` và `LogError`, kể cả `OperationCanceledException` sinh ra khi `StopAsync` huỷ token polling giữa lúc handler đang chạy.
+- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/BotUpdateDispatcher.cs:83-97`.
+- **Vì sao**: mỗi lần tắt/restart bot sinh log Error giả, làm nhiễu cảnh báo. Nên bỏ qua (hoặc log Debug) khi `OperationCanceledException` và token đã bị huỷ.
+- **Ngày ghi**: 2026-12-06
