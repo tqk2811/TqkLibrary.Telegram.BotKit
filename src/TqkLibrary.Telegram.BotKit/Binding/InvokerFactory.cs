@@ -30,6 +30,11 @@ namespace TqkLibrary.Telegram.BotKit.Binding
             Expression body;
             if (method.ReturnType == typeof(void))
                 body = Expression.Block(call, Expression.Constant(null, typeof(object)));
+            else if (method.ReturnType.IsGenericType
+                && method.ReturnType.GetGenericTypeDefinition() == typeof(ValueTask<>))
+                // Boxed ValueTask<T> is neither Task nor ValueTask, so the invoker would never await
+                // it (fire-and-forget, exceptions lost). Convert to Task<T> so callers see a Task.
+                body = Expression.Call(call, method.ReturnType.GetMethod(nameof(ValueTask<int>.AsTask), Type.EmptyTypes)!);
             else if (method.ReturnType.IsValueType)
                 body = Expression.Convert(call, typeof(object));
             else

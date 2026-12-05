@@ -55,6 +55,17 @@ public class InvokerFixtureCommand(InvokerCaptureService capture) : CommandModul
     }
 }
 
+public class ValueTaskOfTCommand(InvokerCaptureService capture) : CommandModule
+{
+    [TelegramCommand("vt")]
+    public async ValueTask<int> Vt()
+    {
+        await Task.Delay(50);
+        capture.Captured.Add("done");
+        return 1;
+    }
+}
+
 // Multi-type constraint + object param: invoker picks the candidate that parses.
 [CallbackPrefix("multi")]
 public class MultiTypeInvokerModule(InvokerCaptureService capture) : CallbackModule
@@ -150,6 +161,29 @@ public class DispatcherTests
         };
         await ModuleActionInvoker.InvokeAsync(desc!, sp, updCtx);
         Assert.AreSame(msg, capture.Captured[0]);
+    }
+
+    [TestMethod]
+    public async Task InvokesValueTaskOfT_AwaitsCompletion()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<InvokerCaptureService>();
+        IServiceProvider sp = services.BuildServiceProvider();
+        var registry = ModuleActionRegistry.ForTests(typeof(ValueTaskOfTCommand));
+        var desc = registry.FindCommand("vt");
+        Assert.IsNotNull(desc);
+        var msg = new Message { Id = 7 };
+        var updCtx = new UpdateContext
+        {
+            Module = MakeContext(sp),
+            Update = new Update { Message = msg },
+            UpdateType = UpdateType.Message,
+            Message = msg,
+            CancellationToken = CancellationToken.None,
+        };
+        await ModuleActionInvoker.InvokeAsync(desc!, sp, updCtx);
+        CollectionAssert.Contains(sp.GetRequiredService<InvokerCaptureService>().Captured, "done",
+            "ValueTask<T> action must be awaited before InvokeAsync completes.");
     }
 
     [TestMethod]
