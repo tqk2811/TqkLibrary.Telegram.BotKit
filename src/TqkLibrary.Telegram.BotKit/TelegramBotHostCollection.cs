@@ -6,15 +6,15 @@ namespace TqkLibrary.Telegram.BotKit
     /// </summary>
     public sealed class TelegramBotHostCollection : IAsyncDisposable
     {
-        // key = BotToken
-        readonly ConcurrentDictionary<string, TelegramBotHost> _hosts = new(StringComparer.OrdinalIgnoreCase);
+        // key = BotToken. Ordinal: bot tokens are case-sensitive (the secret part is base64url).
+        readonly ConcurrentDictionary<string, TelegramBotHost> _hosts = new(StringComparer.Ordinal);
         // key = WebhookPath (resolved from token via IBotWebhookPathResolver) — used to route incoming webhooks
         readonly ConcurrentDictionary<string, TelegramBotHost> _webhookHosts = new(StringComparer.Ordinal);
         // Per-token in-flight start. The first caller to GetOrAdd publishes the Lazy that wraps
         // StartHostAsync; concurrent callers for the same token await the same Task. Callers for
         // different tokens never block each other (was: a single global SemaphoreSlim).
         readonly ConcurrentDictionary<string, Lazy<Task<TelegramBotHost>>> _startTasks =
-            new(StringComparer.OrdinalIgnoreCase);
+            new(StringComparer.Ordinal);
 
         readonly IServiceProvider _serviceProvider;
         readonly ModuleActionRegistry _registry;

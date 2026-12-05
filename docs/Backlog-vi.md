@@ -58,13 +58,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: trái hợp đồng "stopped". Nên kiểm `IsRunning` trong `ProcessUpdateAsync` hoặc gán `_dispatcher = null` khi stop.
 - **Ngày ghi**: 2026-11-30
 
-### [Thấp] Dictionary host khoá token theo `OrdinalIgnoreCase`
-
-- **Vấn đề**: `_hosts` và `_startTasks` dùng `StringComparer.OrdinalIgnoreCase`, trong khi bot token Telegram phân biệt hoa thường (phần sau dấu `:` là base64url).
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/TelegramBotHostCollection.cs:10`, `src/TqkLibrary.Telegram.BotKit/TelegramBotHostCollection.cs:16-17`.
-- **Vì sao**: token gõ sai hoa thường vẫn trả về host của token đúng (`GetHost`, `StopAsync`), và hai token chỉ khác hoa thường bị gộp. Nên dùng `StringComparer.Ordinal`.
-- **Ngày ghi**: 2026-11-30
-
 ### [Thấp] Async chat-state loader dùng chung chạy bằng scope và token của người gọi đầu tiên
 
 - **Vấn đề**: `_inFlight` là `static`, `Lazy` bắt `_sp` (scoped provider) và `cancellationToken` của bootstrapper đầu tiên. Khi `PerChatSerialize = false`, update thứ hai chờ chung Task: update đầu bị huỷ thì update sau cũng lỗi; factory resolve service từ scope của update đầu. Map `static` còn dùng chung giữa nhiều `ServiceProvider` (vd test).
