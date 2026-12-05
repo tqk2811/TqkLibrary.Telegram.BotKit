@@ -2,13 +2,6 @@
 
 Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, vị trí, vì sao nên làm, ngày ghi. Xử lý xong thì xoá mục trong cùng commit.
 
-### [Vừa] Token hủy của người gọi đầu tiên hủy luôn lượt start dùng chung
-
-- **Vấn đề**: `Lazy` bọc `StartHostAsync(t, webhookBaseUrl, cancellationToken)` với token của người gọi ĐẦU TIÊN. Người gọi đó hủy thì lượt start (GetMe/SetWebhook) bị hủy, mọi người gọi khác đang chờ cùng Task đều nhận lỗi; trái với chú thích ở dòng 77-80 nói lượt start vẫn chạy tiếp cho người khác. Người gọi sau truyền `webhookBaseUrl` khác cũng bị bỏ qua im lặng.
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/TelegramBotHostCollection.cs:66-104`.
-- **Vì sao**: với auto-start từ webhook, một request bị client ngắt làm hỏng lượt start của các update khác cùng lúc. Nên chạy start với token riêng (vd token sống của collection), mỗi caller chỉ `WaitAsync` bằng token của mình.
-- **Ngày ghi**: 2026-11-30
-
 ### [Vừa] Polling xoá toàn bộ update đang chờ mỗi lần start
 
 - **Vấn đề**: chế độ polling gọi `DeleteWebhook(dropPendingUpdates: true)` mỗi lần `StartAsync`, kể cả khi restart sau deploy.

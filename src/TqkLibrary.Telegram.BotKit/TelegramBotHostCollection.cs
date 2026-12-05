@@ -15,6 +15,9 @@ namespace TqkLibrary.Telegram.BotKit
         // different tokens never block each other (was: a single global SemaphoreSlim).
         readonly ConcurrentDictionary<string, Lazy<Task<TelegramBotHost>>> _startTasks =
             new(StringComparer.Ordinal);
+        // Token for the shared start work. Deliberately NOT the first caller's token: that caller
+        // cancelling must not fail the start other callers are waiting on. Cancelled on dispose.
+        readonly CancellationTokenSource _lifetimeCts = new();
 
         readonly IServiceProvider _serviceProvider;
         readonly ModuleActionRegistry _registry;
@@ -66,7 +69,7 @@ namespace TqkLibrary.Telegram.BotKit
             Lazy<Task<TelegramBotHost>> lazy = _startTasks.GetOrAdd(
                 token,
                 t => new Lazy<Task<TelegramBotHost>>(
-                    () => StartHostAsync(t, webhookBaseUrl, cancellationToken),
+                    () => StartHostAsync(t, webhookBaseUrl, _lifetimeCts.Token),
                     LazyThreadSafetyMode.ExecutionAndPublication));
 
             return AwaitStartAsync(token, lazy, cancellationToken);
@@ -74,10 +77,9 @@ namespace TqkLibrary.Telegram.BotKit
 
         async Task<TelegramBotHost> AwaitStartAsync(string token, Lazy<Task<TelegramBotHost>> lazy, CancellationToken cancellationToken)
         {
-            // The Lazy captures the FIRST caller's cancellation token. Subsequent callers wait on
-            // the same Task and would otherwise ignore their own cancellation. Wrap with
-            // Task.WaitAsync so each caller can bail when its own CT cancels — without disturbing
-            // the start itself, which keeps running for callers that haven't cancelled.
+            // The shared start runs on the collection's lifetime token, not on any caller's. Each
+            // caller waits with Task.WaitAsync so it can bail when its own CT cancels — without
+            // disturbing the start itself, which keeps running for the other callers.
             Task<TelegramBotHost> task = lazy.Value;
             try
             {
@@ -253,6 +255,9 @@ namespace TqkLibrary.Telegram.BotKit
 
         public async ValueTask DisposeAsync()
         {
+            // Abort starts still in flight. The CTS is not disposed: late callers may still read its
+            // Token, and a CTS without timers/registrations holds nothing to release.
+            _lifetimeCts.Cancel();
             foreach (TelegramBotHost host in _hosts.Values)
                 await host.DisposeAsync();
             _hosts.Clear();
