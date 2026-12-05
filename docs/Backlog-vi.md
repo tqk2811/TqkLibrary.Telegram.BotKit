@@ -65,13 +65,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: nên dùng `await using AsyncServiceScope scope = _serviceProvider.CreateAsyncScope()` (net6+).
 - **Ngày ghi**: 2026-11-30
 
-### [Thấp] ParseCommand chỉ tách tham số theo dấu cách
-
-- **Vấn đề**: chỉ tìm ký tự space; `/cmd` + xuống dòng + nội dung, hoặc `/cmd` + tab, thì cả chuỗi thành tên lệnh, không khớp handler.
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/BotUpdateDispatcher.cs:416`.
-- **Vì sao**: người dùng xuống dòng sau lệnh là chuyện thường; nên tách theo mọi khoảng trắng. Kèm test trong `DispatcherTests`.
-- **Ngày ghi**: 2026-11-30
-
 ### [Thấp] `TelegramBotHost.StartAsync`/`StopAsync` không chống gọi đồng thời
 
 - **Vấn đề**: chỉ kiểm `if (IsRunning) return;` không khoá; hai lời gọi `StartAsync` song song trên cùng host (public API, `GetHost(token)`) đều đi qua, tạo hai dispatcher, hai vòng `ReceiveAsync` (Telegram trả 409 Conflict) và `_cts` cũ bị đè, rò.

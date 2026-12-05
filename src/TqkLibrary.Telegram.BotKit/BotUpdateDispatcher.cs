@@ -413,7 +413,13 @@ namespace TqkLibrary.Telegram.BotKit
         internal static void ParseCommand(string text, out string commandName, out string? commandArgs)
         {
             string raw = text.TrimStart('/');
-            int spaceIdx = raw.IndexOf(' ');
+            // Telegram users often put a newline (or tab) right after the command; split on any
+            // whitespace, not just ' ', so "/cmd" + newline + payload still resolves to "cmd".
+            int spaceIdx = -1;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                if (char.IsWhiteSpace(raw[i])) { spaceIdx = i; break; }
+            }
             string head = spaceIdx < 0 ? raw : raw[..spaceIdx];
             int atIdx = head.IndexOf('@');
             commandName = atIdx < 0 ? head : head[..atIdx];

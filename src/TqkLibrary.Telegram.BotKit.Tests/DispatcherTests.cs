@@ -393,6 +393,17 @@ public class BotUpdateDispatcherTests
     }
 
     [TestMethod]
+    [DataRow("/start\nabc def")]
+    [DataRow("/start\tabc def")]
+    [DataRow("/start\r\nabc def")]
+    public void ParseCommand_SplitsOnAnyWhitespace(string text)
+    {
+        BotUpdateDispatcher.ParseCommand(text, out var name, out var args);
+        Assert.AreEqual("start", name);
+        Assert.AreEqual("abc def", args);
+    }
+
+    [TestMethod]
     public async Task AcquireChatLock_SerializesConcurrentWaitsForSameChatId()
     {
         var d = CreateDispatcher();
