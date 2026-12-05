@@ -13,16 +13,26 @@ namespace TqkLibrary.Telegram.BotKit.Binding
             IServiceProvider scopedProvider,
             UpdateContext update)
         {
+            // The handler is built by ActivatorUtilities, so the DI scope does not track it: we own
+            // it and must dispose it ourselves once the action finishes.
             object handler = descriptor.ModuleFactory(scopedProvider);
-            if (handler is BaseTelegramHandler baseHandler)
-                baseHandler.ModuleContext = update.Module;
+            try
+            {
+                if (handler is BaseTelegramHandler baseHandler)
+                    baseHandler.ModuleContext = update.Module;
 
-            object?[] args = BindArguments(descriptor, update);
+                object?[] args = BindArguments(descriptor, update);
 
-            object? result = descriptor.Invoker(handler, args);
-            if (result is Task task) await task.ConfigureAwait(false);
-            else if (result is ValueTask vt) await vt.ConfigureAwait(false);
-            // else: sync action — discouraged but not blocked.
+                object? result = descriptor.Invoker(handler, args);
+                if (result is Task task) await task.ConfigureAwait(false);
+                else if (result is ValueTask vt) await vt.ConfigureAwait(false);
+                // else: sync action — discouraged but not blocked.
+            }
+            finally
+            {
+                if (handler is IAsyncDisposable asyncDisposable) await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                else if (handler is IDisposable disposable) disposable.Dispose();
+            }
         }
 
         static object?[] BindArguments(ActionDescriptor descriptor, UpdateContext update)

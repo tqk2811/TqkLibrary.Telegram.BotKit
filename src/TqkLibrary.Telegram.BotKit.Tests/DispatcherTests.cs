@@ -66,6 +66,18 @@ public class ValueTaskOfTCommand(InvokerCaptureService capture) : CommandModule
     }
 }
 
+public class DisposableCommand(InvokerCaptureService capture) : CommandModule, IDisposable
+{
+    [TelegramCommand("disp")]
+    public Task Run()
+    {
+        capture.Captured.Add("run");
+        return Task.CompletedTask;
+    }
+
+    public void Dispose() => capture.Captured.Add("disposed");
+}
+
 // Multi-type constraint + object param: invoker picks the candidate that parses.
 [CallbackPrefix("multi")]
 public class MultiTypeInvokerModule(InvokerCaptureService capture) : CallbackModule
@@ -161,6 +173,29 @@ public class DispatcherTests
         };
         await ModuleActionInvoker.InvokeAsync(desc!, sp, updCtx);
         Assert.AreSame(msg, capture.Captured[0]);
+    }
+
+    [TestMethod]
+    public async Task InvokedHandler_IsDisposedAfterAction()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<InvokerCaptureService>();
+        IServiceProvider sp = services.BuildServiceProvider();
+        var registry = ModuleActionRegistry.ForTests(typeof(DisposableCommand));
+        var desc = registry.FindCommand("disp");
+        Assert.IsNotNull(desc);
+        var msg = new Message { Id = 7 };
+        var updCtx = new UpdateContext
+        {
+            Module = MakeContext(sp),
+            Update = new Update { Message = msg },
+            UpdateType = UpdateType.Message,
+            Message = msg,
+            CancellationToken = CancellationToken.None,
+        };
+        await ModuleActionInvoker.InvokeAsync(desc!, sp, updCtx);
+        CollectionAssert.AreEqual(new object[] { "run", "disposed" },
+            sp.GetRequiredService<InvokerCaptureService>().Captured);
     }
 
     [TestMethod]
