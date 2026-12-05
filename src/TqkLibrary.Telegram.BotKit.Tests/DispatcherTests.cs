@@ -422,6 +422,39 @@ public class BotUpdateDispatcherTests
         },
     };
 
+    sealed class AsyncOnlyDisposableBootstrapper : IChatStateBootstrapper, IAsyncDisposable
+    {
+        public static int DisposedCount;
+        public ValueTask EnsureLoadedAsync(CancellationToken cancellationToken) => default;
+        public ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref DisposedCount);
+            return default;
+        }
+    }
+
+    [TestMethod]
+    public async Task Update_ScopeIsDisposedAsync_ForAsyncOnlyScopedServices()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(typeof(Microsoft.Extensions.Logging.ILogger<>), typeof(NullLogger<>));
+        services.AddMemoryCache();
+        services.AddSingleton<InvokerCaptureService>();
+        services.AddScoped<UpdateContextHolder>();
+        services.AddScoped<IUpdateContext>(sp => sp.GetRequiredService<UpdateContextHolder>());
+        services.AddScoped<IChatStateBootstrapper, AsyncOnlyDisposableBootstrapper>();
+        IServiceProvider sp = services.BuildServiceProvider();
+        var d = new BotUpdateDispatcher(
+            bot: null!, botToken: "fake", botId: 1,
+            serviceProvider: sp, registry: ModuleActionRegistry.ForTests(typeof(InvokerFixtureCommand)),
+            loggerFactory: NullLoggerFactory.Instance);
+
+        int before = Volatile.Read(ref AsyncOnlyDisposableBootstrapper.DisposedCount);
+        await d.HandleUpdateAsync(null!, CommandUpdate("/cmd"), default);
+        Assert.AreEqual(before + 1, Volatile.Read(ref AsyncOnlyDisposableBootstrapper.DisposedCount),
+            "Scoped IAsyncDisposable-only service must be disposed via DisposeAsync.");
+    }
+
     [TestMethod]
     public async Task Command_MentioningOtherBot_IsIgnored()
     {

@@ -110,7 +110,7 @@ namespace TqkLibrary.Telegram.BotKit
 
             using IDisposable _ = await AcquireChatLockOrNoopAsync(chatId, cancellationToken);
 
-            using IServiceScope scope = _serviceProvider.CreateScope();
+            await using AsyncServiceScope scope = _serviceProvider.CreateAsyncScope();
             PopulateUpdateContext(scope, chatId, telegramUserId);
             await BootstrapChatStatesAsync(scope.ServiceProvider, cancellationToken);
             ApplyCulture(scope.ServiceProvider);
@@ -146,7 +146,7 @@ namespace TqkLibrary.Telegram.BotKit
 
             using IDisposable _ = await AcquireChatLockOrNoopAsync(chatId, cancellationToken);
 
-            using IServiceScope scope = _serviceProvider.CreateScope();
+            await using AsyncServiceScope scope = _serviceProvider.CreateAsyncScope();
             PopulateUpdateContext(scope, chatId, telegramUserId);
             await BootstrapChatStatesAsync(scope.ServiceProvider, cancellationToken);
             ApplyCulture(scope.ServiceProvider);

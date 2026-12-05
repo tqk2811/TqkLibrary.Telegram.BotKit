@@ -44,13 +44,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: rò `CancellationTokenSource` và xử lý update cho bot chưa start xong.
 - **Ngày ghi**: 2026-11-30
 
-### [Thấp] Scope DI dispose đồng bộ
-
-- **Vấn đề**: dispatcher dùng `using IServiceScope scope = _serviceProvider.CreateScope()` (dispose đồng bộ). Service scoped chỉ cài `IAsyncDisposable` sẽ làm `Dispose` ném `InvalidOperationException`; service cài cả hai thì bị dispose đồng bộ.
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/BotUpdateDispatcher.cs:109`, `src/TqkLibrary.Telegram.BotKit/BotUpdateDispatcher.cs:145`.
-- **Vì sao**: nên dùng `await using AsyncServiceScope scope = _serviceProvider.CreateAsyncScope()` (net6+).
-- **Ngày ghi**: 2026-11-30
-
 ### [Thấp] `TelegramBotHost.StartAsync`/`StopAsync` không chống gọi đồng thời
 
 - **Vấn đề**: chỉ kiểm `if (IsRunning) return;` không khoá; hai lời gọi `StartAsync` song song trên cùng host (public API, `GetHost(token)`) đều đi qua, tạo hai dispatcher, hai vòng `ReceiveAsync` (Telegram trả 409 Conflict) và `_cts` cũ bị đè, rò.
