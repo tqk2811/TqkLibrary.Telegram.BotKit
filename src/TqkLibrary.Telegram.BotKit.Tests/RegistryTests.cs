@@ -289,4 +289,13 @@ public class RegistryTests
         var registry = ModuleActionRegistry.ForTests(typeof(SampleInlineModule));
         Assert.IsNotNull(registry.MatchInlineButton("flow|any_string_value"));
     }
+
+    [TestMethod]
+    public void TelegramRegex_HasFiniteMatchTimeout()
+    {
+        // Pattern runs against arbitrary user text — an infinite timeout lets a catastrophic
+        // backtracking pattern hang the update loop (ReDoS).
+        var attr = new TelegramRegexAttribute(@"^(a+)+$");
+        Assert.AreNotEqual(System.Text.RegularExpressions.Regex.InfiniteMatchTimeout, attr.Regex.MatchTimeout);
+    }
 }

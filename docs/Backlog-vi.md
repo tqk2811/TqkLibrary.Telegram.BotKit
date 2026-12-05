@@ -30,13 +30,6 @@ Việc còn treo và đề xuất của thư viện. Mỗi mục: vấn đề, v
 - **Vì sao**: một handler gọi I/O chậm (DB, API ngoài) làm bot đứng với tất cả người dùng. Nên cho polling đẩy mỗi update ra task riêng (giới hạn song song), giữ thứ tự theo chat bằng khoá sẵn có.
 - **Ngày ghi**: 2026-11-30
 
-### [Vừa] `[TelegramRegex]` không đặt timeout, dễ bị ReDoS từ tin nhắn người dùng
-
-- **Vấn đề**: `new Regex(pattern, options)` không truyền `matchTimeout`; `DispatchRegexAsync` chạy `IsMatch` trên text bất kỳ người dùng gửi (tới 4096 ký tự).
-- **Vị trí**: `src/TqkLibrary.Telegram.BotKit/Attributes/TelegramRegexAttribute.cs:19`, `src/TqkLibrary.Telegram.BotKit/BotUpdateDispatcher.cs:447`.
-- **Vì sao**: pattern có backtracking xấu cộng input độc làm treo thread xử lý (ở polling là treo cả bot). Nên đặt timeout mặc định (vd 1s, cho cấu hình) và bắt `RegexMatchTimeoutException`.
-- **Ngày ghi**: 2026-11-30
-
 ### [Vừa] Chat-state khoá theo chatId nên trong nhóm `PendingInputKey` của người này bắt tin của người khác
 
 - **Vấn đề**: key cache mặc định là `{prefix}{T}:{botId}:{chatId}`, không có userId. Trong group, user A bấm nút làm module đặt `PendingInputKey`, tin nhắn kế tiếp của user B bất kỳ cũng được route vào handler `[OnUserInput]` của A.

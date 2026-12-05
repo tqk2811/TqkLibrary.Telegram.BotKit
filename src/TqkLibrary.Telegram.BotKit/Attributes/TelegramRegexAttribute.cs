@@ -16,9 +16,13 @@ namespace TqkLibrary.Telegram.BotKit.Attributes
                 throw new ArgumentException("Pattern must not be empty.", nameof(pattern));
             RegexOptions options = RegexOptions.IgnoreCase;
             if (compiled) options |= RegexOptions.Compiled;
-            Regex = new Regex(pattern, options);
+            // Finite timeout: the pattern runs against arbitrary user text (up to 4096 chars), so a
+            // backtracking-heavy pattern must not be able to hang the update loop (ReDoS).
+            Regex = new Regex(pattern, options, DefaultMatchTimeout);
             Order = order;
         }
+
+        static readonly TimeSpan DefaultMatchTimeout = TimeSpan.FromSeconds(1);
 
         public Regex Regex { get; }
 

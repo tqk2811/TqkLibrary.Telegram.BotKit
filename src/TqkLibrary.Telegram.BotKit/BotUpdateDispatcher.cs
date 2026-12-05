@@ -469,7 +469,18 @@ namespace TqkLibrary.Telegram.BotKit
             // _registry.AllRegexes is already sorted by RegexOrder ascending.
             foreach (ActionDescriptor desc in _registry.AllRegexes)
             {
-                if (!desc.Regex!.IsMatch(text)) continue;
+                bool matched;
+                try
+                {
+                    matched = desc.Regex!.IsMatch(text);
+                }
+                catch (RegexMatchTimeoutException ex)
+                {
+                    _logger.LogWarning(ex, "Bot {BotId}: regex '{Pattern}' timed out on {Module}.{Method}; treated as no match",
+                        _botId, desc.Regex!.ToString(), desc.ModuleType.Name, desc.Method.Name);
+                    continue;
+                }
+                if (!matched) continue;
                 await InvokeAsync(desc, services, ctx, update, UpdateType.Message, message, callbackQuery: null, routeValues: null, commandArgs: null, cancellationToken);
                 if (desc.RegexStopOnMatch) break;
             }
