@@ -24,6 +24,10 @@ namespace TqkLibrary.Telegram.BotKit
         readonly ILoggerFactory _loggerFactory;
         readonly ILogger<TelegramBotHostCollection> _logger;
         readonly IBotWebhookPathResolver _pathResolver;
+        // Test seam: lets tests point the created hosts at a fake Telegram endpoint.
+        internal HttpClient? TestHttpClient { get; set; }
+        // Test seam: awaited right after a host's StartAsync succeeded, to widen the dispose-vs-start race.
+        internal Func<Task>? AfterHostStartedHook { get; set; }
 
         public TelegramBotHostCollection(
             IServiceProvider serviceProvider,
@@ -144,9 +148,23 @@ namespace TqkLibrary.Telegram.BotKit
 
             TelegramBotHost host = new(
                 token, webhookUrl, webhookPath,
-                _serviceProvider, _registry, _loggerFactory);
+                _serviceProvider, _registry, _loggerFactory, TestHttpClient);
 
             await host.StartAsync(cancellationToken);
+            if (AfterHostStartedHook is not null) await AfterHostStartedHook();
+
+            // The collection may have been disposed while StartAsync was in flight (polling/webhook
+            // is already live by now). DisposeAsync cannot see this host yet, so stop it here
+            // instead of publishing it, otherwise it would run forever with no owner.
+            if (cancellationToken.IsCancellationRequested)
+            {
+                try { await host.DisposeAsync(); }
+                catch (Exception stopEx)
+                {
+                    _logger.LogWarning(stopEx, "Bot {BotId}: stopping host started during dispose failed", host.BotId);
+                }
+                throw new OperationCanceledException(cancellationToken);
+            }
 
             // StartAsync already registered the webhook with Telegram (or started polling). If
             // installing into the dictionaries throws after that point, Telegram still believes
@@ -258,6 +276,14 @@ namespace TqkLibrary.Telegram.BotKit
             // Abort starts still in flight. The CTS is not disposed: late callers may still read its
             // Token, and a CTS without timers/registrations holds nothing to release.
             _lifetimeCts.Cancel();
+            // Wait for starts still in flight: each one either registers its host in _hosts or
+            // stops it itself (see StartHostAsync), so after this no host can appear behind us.
+            foreach (Lazy<Task<TelegramBotHost>> lazy in _startTasks.Values.ToArray())
+            {
+                if (!lazy.IsValueCreated) continue;
+                try { await lazy.Value.ConfigureAwait(false); }
+                catch { /* start failed or was cancelled: nothing registered, nothing to clean */ }
+            }
             foreach (TelegramBotHost host in _hosts.Values)
                 await host.DisposeAsync();
             _hosts.Clear();
