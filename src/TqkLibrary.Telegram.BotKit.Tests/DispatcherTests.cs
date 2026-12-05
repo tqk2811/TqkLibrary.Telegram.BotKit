@@ -454,6 +454,16 @@ public class BotUpdateDispatcherTests
     }
 
     [TestMethod]
+    [DataRow("/start@")]
+    [DataRow("/start@ abc")]
+    public void ParseCommand_EmptyMention_TreatedAsNoMention(string text)
+    {
+        BotUpdateDispatcher.ParseCommand(text, out var name, out _, out var mention);
+        Assert.AreEqual("start", name);
+        Assert.IsNull(mention);
+    }
+
+    [TestMethod]
     public void ParseCommand_TrimsLeadingWhitespaceInArgs()
     {
         BotUpdateDispatcher.ParseCommand("/start    abc", out var name, out var args);

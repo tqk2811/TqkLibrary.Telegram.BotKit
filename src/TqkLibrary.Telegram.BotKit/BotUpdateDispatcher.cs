@@ -441,7 +441,8 @@ namespace TqkLibrary.Telegram.BotKit
             string head = spaceIdx < 0 ? raw : raw[..spaceIdx];
             int atIdx = head.IndexOf('@');
             commandName = atIdx < 0 ? head : head[..atIdx];
-            botMention = atIdx < 0 ? null : head[(atIdx + 1)..];
+            // "/cmd@" (empty mention) is treated as no mention rather than a mention of some other bot.
+            botMention = atIdx < 0 || atIdx == head.Length - 1 ? null : head[(atIdx + 1)..];
             if (spaceIdx < 0)
             {
                 commandArgs = null;
