@@ -25,6 +25,13 @@ namespace TqkLibrary.Telegram.BotKit
         // Serializes StartAsync/StopAsync. Never disposed: SemaphoreSlim holds no unmanaged
         // resource unless AvailableWaitHandle is touched, and disposing would break late callers.
         readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+        // Set for the duration of an update handler run by this host (polling loop or webhook), so
+        // StopAsync can detect it is being called from inside a handler and avoid awaiting the very
+        // polling task that is awaiting that handler.
+        static readonly AsyncLocal<TelegramBotHost?> _currentHandlerHost = new();
+        // A handler asked to stop while another lifecycle call held the lock (typically StartAsync
+        // still finishing while the first update already runs). Applied by whoever gets the lock next.
+        volatile bool _stopRequestedFromHandler;
 
         /// <summary>Telegram UserId of the bot — populated after a successful <see cref="StartAsync"/>.</summary>
         public long BotId { get; private set; }
@@ -45,12 +52,13 @@ namespace TqkLibrary.Telegram.BotKit
             string? webhookPath,
             IServiceProvider serviceProvider,
             ModuleActionRegistry registry,
-            ILoggerFactory loggerFactory)
+            ILoggerFactory loggerFactory,
+            HttpClient? httpClient = null)
         {
             _token = token;
             _webhookUrl = webhookUrl;
             WebhookPath = webhookPath;
-            _botClient = new TelegramBotClient(token);
+            _botClient = new TelegramBotClient(token, httpClient);
             _serviceProvider = serviceProvider;
             _registry = registry;
             _loggerFactory = loggerFactory;
@@ -71,6 +79,7 @@ namespace TqkLibrary.Telegram.BotKit
             try
             {
                 if (IsRunning) return;
+                _stopRequestedFromHandler = false;
 
                 User me = await _botClient.GetMe(cancellationToken);
                 BotId = me.Id;
@@ -104,7 +113,7 @@ namespace TqkLibrary.Telegram.BotKit
                     // StopAsync can await it before disposing the CTS — otherwise an in-flight handler
                     // touching _cts.Token after Dispose would throw ObjectDisposedException.
                     _receiveTask = _botClient.ReceiveAsync(
-                        updateHandler: (IUpdateHandler)dispatcher,
+                        updateHandler: new HostUpdateHandler(this, dispatcher),
                         receiverOptions: new ReceiverOptions { AllowedUpdates = allowedUpdates?.ToArray() },
                         cancellationToken: _cts.Token);
                     _logger.LogInformation("Bot {BotId} (@{Username}) started polling", BotId, me.Username);
@@ -116,6 +125,8 @@ namespace TqkLibrary.Telegram.BotKit
             {
                 _lifecycleLock.Release();
             }
+            // A handler may have asked to stop while this start still held the lock.
+            ApplyPendingStopFromHandler();
         }
 
         /// <summary>
@@ -123,9 +134,20 @@ namespace TqkLibrary.Telegram.BotKit
         /// Webhook mode → deletes the webhook on Telegram.
         /// Polling mode → cancels the StartReceiving token.
         /// After this returns, <see cref="ProcessUpdateAsync"/> rejects updates until the next start.
+        /// <para>
+        /// May be called from inside an update handler of this same host (e.g. a <c>/stop</c> command).
+        /// In that case the polling loop cannot be awaited (it is waiting for the calling handler), so
+        /// the host is marked stopped and the polling token is cancelled, then the call returns
+        /// immediately without waiting for the loop to finish; the loop ends once the handler returns.
+        /// </para>
         /// </summary>
         public async Task StopAsync()
         {
+            if (ReferenceEquals(_currentHandlerHost.Value, this))
+            {
+                StopFromHandler();
+                return;
+            }
             await _lifecycleLock.WaitAsync();
             try
             {
@@ -173,6 +195,51 @@ namespace TqkLibrary.Telegram.BotKit
             {
                 _lifecycleLock.Release();
             }
+        }
+
+        void StopFromHandler()
+        {
+            // Cancel first and without the lifecycle lock: if another thread is inside StopAsync
+            // awaiting the polling task, taking the lock here would deadlock against it.
+            _stopRequestedFromHandler = true;
+            try { _cts?.Cancel(); } catch (ObjectDisposedException) { /* a concurrent stop already disposed it */ }
+            ApplyPendingStopFromHandler();
+        }
+
+        void ApplyPendingStopFromHandler()
+        {
+            if (!_stopRequestedFromHandler || !_lifecycleLock.Wait(0))
+                return; // nothing pending, or another lifecycle call holds the lock and re-checks after release.
+            try
+            {
+                if (!_stopRequestedFromHandler) return;
+                _stopRequestedFromHandler = false;
+                try { _cts?.Cancel(); } catch (ObjectDisposedException) { /* a concurrent stop already disposed it */ }
+                if (!IsRunning) return;
+                _dispatcher = null;
+                // The cancelled CTS is dropped without Dispose: the loop still reads its token.
+                _cts = null;
+                _receiveTask = null;
+                IsRunning = false;
+                _logger.LogInformation("Bot {BotId} stopped from inside its own handler", BotId);
+            }
+            finally
+            {
+                _lifecycleLock.Release();
+            }
+        }
+
+        sealed class HostUpdateHandler(TelegramBotHost host, BotUpdateDispatcher dispatcher) : IUpdateHandler
+        {
+            public async Task HandleUpdateAsync(ITelegramBotClient botClient, Update update, CancellationToken cancellationToken)
+            {
+                _currentHandlerHost.Value = host;
+                try { await dispatcher.HandleUpdateAsync(botClient, update, cancellationToken); }
+                finally { _currentHandlerHost.Value = null; }
+            }
+
+            public Task HandleErrorAsync(ITelegramBotClient botClient, Exception exception, HandleErrorSource source, CancellationToken cancellationToken)
+                => dispatcher.HandleErrorAsync(botClient, exception, source, cancellationToken);
         }
 
         /// <summary>
