@@ -30,15 +30,26 @@ namespace TqkLibrary.Telegram.BotKit
         public bool IsWebhookMode => _webhookUrl is not null;
 
         /// <summary>
-        /// Webhook URL path segment / Telegram <c>secret_token</c> derived from the bot
-        /// token by <see cref="IBotWebhookPathResolver"/>. <c>null</c> in polling mode.
+        /// Webhook URL path segment derived from the bot token by
+        /// <see cref="IBotWebhookPathResolver"/>. Used only for routing; it is NOT a secret.
+        /// <c>null</c> in polling mode.
         /// </summary>
         public string? WebhookPath { get; }
+
+        /// <summary>
+        /// Telegram <c>secret_token</c> from <see cref="IBotWebhookSecretResolver"/>, sent with
+        /// <c>setWebhook</c>. The app's webhook endpoint must compare the incoming
+        /// <c>X-Telegram-Bot-Api-Secret-Token</c> header against this value with a constant-time
+        /// compare (see <see cref="IsValidSecretToken"/>) and reject mismatches. Never log it.
+        /// <c>null</c> in polling mode.
+        /// </summary>
+        public string? WebhookSecret { get; }
 
         internal TelegramBotHost(
             string token,
             string? webhookUrl,
             string? webhookPath,
+            string? webhookSecret,
             IServiceProvider serviceProvider,
             ModuleActionRegistry registry,
             ILoggerFactory loggerFactory)
@@ -46,6 +57,7 @@ namespace TqkLibrary.Telegram.BotKit
             _token = token;
             _webhookUrl = webhookUrl;
             WebhookPath = webhookPath;
+            WebhookSecret = webhookSecret;
             _botClient = new TelegramBotClient(token);
             _serviceProvider = serviceProvider;
             _registry = registry;
@@ -54,8 +66,23 @@ namespace TqkLibrary.Telegram.BotKit
         }
 
         /// <summary>
+        /// Constant-time check of the <c>X-Telegram-Bot-Api-Secret-Token</c> header value against
+        /// <see cref="WebhookSecret"/>. Returns <c>false</c> in polling mode or when the header is missing.
+        /// </summary>
+        public bool IsValidSecretToken(string? headerValue)
+        {
+            string? expected = WebhookSecret;
+            if (expected is null || headerValue is null || headerValue.Length != expected.Length)
+                return false;
+            int diff = 0;
+            for (int i = 0; i < expected.Length; i++)
+                diff |= expected[i] ^ headerValue[i];
+            return diff == 0;
+        }
+
+        /// <summary>
         /// Starts (or restarts) the bot using the mode chosen at construction.
-        ///   - Webhook → registers the URL with Telegram; <see cref="WebhookPath"/> is sent as <c>secret_token</c>.
+        ///   - Webhook → registers the URL with Telegram; <see cref="WebhookSecret"/> is sent as <c>secret_token</c>.
         ///   - Polling → calls <c>StartReceiving</c> against Telegram.
         /// </summary>
         public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -78,7 +105,7 @@ namespace TqkLibrary.Telegram.BotKit
                 await _botClient.SetWebhook(
                     _webhookUrl,
                     allowedUpdates: allowedUpdates,
-                    secretToken: WebhookPath,
+                    secretToken: WebhookSecret,
                     cancellationToken: cancellationToken);
                 _logger.LogInformation("Bot {BotId} (@{Username}) webhook set: {Url}", BotId, me.Username, _webhookUrl);
             }

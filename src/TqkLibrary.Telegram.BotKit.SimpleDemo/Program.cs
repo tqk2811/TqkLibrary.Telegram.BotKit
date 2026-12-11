@@ -114,7 +114,9 @@ namespace TqkLibrary.Telegram.BotKit.SimpleDemo
                 // For webhook mode (requires a public HTTPS endpoint), use AddAndStartWebhookAsync
                 // instead. The full webhook URL is built as "{baseUrl}/{path}", where {path} is
                 // derived from the token by IBotWebhookPathResolver (default = SHA-256 hex). The
-                // same path doubles as Telegram's secret_token for request authenticity.
+                // secret_token is separate (IBotWebhookSecretResolver, exposed as botHost.WebhookSecret);
+                // the endpoint must check the X-Telegram-Bot-Api-Secret-Token header with
+                // botHost.IsValidSecretToken(header) before forwarding.
                 //
                 //   botHost = await collection.AddAndStartWebhookAsync(
                 //       botToken,

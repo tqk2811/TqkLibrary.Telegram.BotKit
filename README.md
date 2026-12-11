@@ -419,9 +419,23 @@ the same token returns the existing host.
 
 The full webhook URL is built as `{webhookBaseUrl}/{path}`, where `{path}` is
 derived from the bot token by `IBotWebhookPathResolver` (default: lowercase
-hex of SHA-256(token), 64 chars). The same `{path}` is sent to Telegram as
-the `secret_token`, so the framework can authenticate inbound webhook calls
-without you handling that yourself.
+hex of SHA-256(token), 64 chars). The path only routes requests; it is NOT
+a secret (anyone holding the token can hash it or read it via `getWebhookInfo`).
+
+Telegram's `secret_token` comes from a separate `IBotWebhookSecretResolver`
+(default: 32 random bytes as hex, drawn once per token per process) and is
+exposed as `TelegramBotHost.WebhookSecret`. Telegram echoes it in the
+`X-Telegram-Bot-Api-Secret-Token` header; **your endpoint must check it**
+(the kit does not check headers itself).
+
+> **Breaking change:** earlier versions sent the path as `secret_token`.
+> Endpoints that compared the header with the path must now compare with
+> `host.WebhookSecret` (or call `host.IsValidSecretToken(header)`).
+>
+> The default secret changes on every process restart (`setWebhook` runs on
+> every start, so that is fine). Several processes serving the same bot would
+> overwrite each other's secret: register your own `IBotWebhookSecretResolver`
+> backed by configuration in that case. Never log the secret.
 
 ```csharp
 TelegramBotHost botHost = await bots.AddAndStartWebhookAsync(
@@ -430,16 +444,25 @@ TelegramBotHost botHost = await bots.AddAndStartWebhookAsync(
     ct);
 ```
 
-Forward incoming webhook requests from your ASP.NET endpoint. The `{path}`
-route value is the same string the resolver produced:
+Forward incoming webhook requests from your ASP.NET endpoint after checking
+the secret header. The `{path}` route value is the same string the resolver
+produced:
 
 ```csharp
 app.MapPost("/api/tg/{path}", async (
     string path,
     Update update,
+    HttpRequest request,
     TelegramBotHostCollection collection,
     CancellationToken ct) =>
 {
+    TelegramBotHost? host = collection.GetHostByWebhookPath(path);
+    if (host is null)
+        return Results.NotFound();
+    // Constant-time compare against host.WebhookSecret.
+    if (!host.IsValidSecretToken(request.Headers["X-Telegram-Bot-Api-Secret-Token"].ToString()))
+        return Results.Unauthorized();
+
     await collection.HandleWebhookUpdateAsync(path, update, ct);
     return Results.Ok();
 });
@@ -473,6 +496,12 @@ await collection.HandleWebhookUpdateAsync(
     path, "https://your-public-host.example.com/api/tg", update, ct);
 ```
 
+Note: with auto-start there is no host yet when the first request arrives,
+so its header cannot be checked against `WebhookSecret`; with the default
+(random per process) secret that request also still carries the previous
+process's secret. Use a persistent `IBotWebhookSecretResolver` if you need to
+verify those requests too.
+
 When provisioning a new bot, precompute and persist the path with the same
 resolver so the lookup is O(1):
 
@@ -485,8 +514,9 @@ newBot.WebhookPath = resolver.ResolvePath(newBot.Token);
 
 Register your own `IBotWebhookPathResolver` before `AddTelegramBotKit` (the
 default is wired with `TryAddSingleton`, so the first registration wins).
-The output must be 1-256 chars from `A-Z a-z 0-9 _ -` (Telegram's
-`secret_token` charset):
+The output must be 1-256 chars from `A-Z a-z 0-9 _ -`. The same rules apply
+to a custom `IBotWebhookSecretResolver`, whose output must never be derivable
+from the token:
 
 ```csharp
 public class ShortHashResolver : IBotWebhookPathResolver
@@ -538,7 +568,8 @@ Key types:
 | [`BotKitChatStateBase`](src/TqkLibrary.Telegram.BotKit/Models/BotKitChatStateBase.cs) | Optional base for the user's chat-state class — exposes `PendingInputKey` + `Language` to the framework. |
 | [`IUpdateContext`](src/TqkLibrary.Telegram.BotKit/Interfaces/IUpdateContext.cs) | Per-update ambient view (BotId, ChatId, UserId, raw `Update`) injectable into your services. |
 | [`ICultureProvider`](src/TqkLibrary.Telegram.BotKit/Interfaces/ICultureProvider.cs) | Resolves the per-update `CultureInfo`; default reads chat-state language. |
-| [`IBotWebhookPathResolver`](src/TqkLibrary.Telegram.BotKit/Interfaces/IBotWebhookPathResolver.cs) | Derives the webhook URL path / Telegram `secret_token` from a bot token. Default: SHA-256 hex. |
+| [`IBotWebhookPathResolver`](src/TqkLibrary.Telegram.BotKit/Interfaces/IBotWebhookPathResolver.cs) | Derives the webhook URL path (routing only, not a secret) from a bot token. Default: SHA-256 hex. |
+| [`IBotWebhookSecretResolver`](src/TqkLibrary.Telegram.BotKit/Interfaces/IBotWebhookSecretResolver.cs) | Supplies Telegram's `secret_token` (`TelegramBotHost.WebhookSecret`). Default: random 32-byte hex per token per process. |
 | [`IBotTokenResolver`](src/TqkLibrary.Telegram.BotKit/Interfaces/IBotTokenResolver.cs) | Optional lookup of `webhookPath → botToken` so `HandleWebhookUpdateAsync` can auto-start unknown bots. |
 
 ## Project layout

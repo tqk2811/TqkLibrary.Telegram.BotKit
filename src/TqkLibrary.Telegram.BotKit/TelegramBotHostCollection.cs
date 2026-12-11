@@ -21,18 +21,21 @@ namespace TqkLibrary.Telegram.BotKit
         readonly ILoggerFactory _loggerFactory;
         readonly ILogger<TelegramBotHostCollection> _logger;
         readonly IBotWebhookPathResolver _pathResolver;
+        readonly IBotWebhookSecretResolver _secretResolver;
 
         public TelegramBotHostCollection(
             IServiceProvider serviceProvider,
             ModuleActionRegistry registry,
             ILoggerFactory loggerFactory,
-            IBotWebhookPathResolver pathResolver)
+            IBotWebhookPathResolver pathResolver,
+            IBotWebhookSecretResolver secretResolver)
         {
             _serviceProvider = serviceProvider;
             _registry = registry;
             _loggerFactory = loggerFactory;
             _logger = loggerFactory.CreateLogger<TelegramBotHostCollection>();
             _pathResolver = pathResolver;
+            _secretResolver = secretResolver;
         }
 
         // ── Public API ─────────────────────────────────────────────────────────
@@ -47,8 +50,8 @@ namespace TqkLibrary.Telegram.BotKit
         /// <summary>
         /// Add a bot and start it in webhook mode. The full webhook URL is built as
         /// <c>{webhookBaseUrl}/{path}</c> where <c>path</c> comes from
-        /// <see cref="IBotWebhookPathResolver"/>; the same path is sent as Telegram's
-        /// <c>secret_token</c>. If the bot is already added, the existing host is
+        /// <see cref="IBotWebhookPathResolver"/>; Telegram's <c>secret_token</c> comes from
+        /// <see cref="IBotWebhookSecretResolver"/> (exposed as <see cref="TelegramBotHost.WebhookSecret"/>). If the bot is already added, the existing host is
         /// returned (mode + URL come from the first registration).
         /// </summary>
         public Task<TelegramBotHost> AddAndStartWebhookAsync(string token, string webhookBaseUrl, CancellationToken cancellationToken = default)
@@ -133,15 +136,18 @@ namespace TqkLibrary.Telegram.BotKit
         {
             string? webhookPath = null;
             string? webhookUrl = null;
+            string? webhookSecret = null;
             if (webhookBaseUrl is not null)
             {
                 webhookPath = _pathResolver.ResolvePath(token);
                 BotWebhookPathValidator.Validate(webhookPath, _pathResolver.GetType().Name);
                 webhookUrl = $"{webhookBaseUrl.TrimEnd('/')}/{webhookPath}";
+                webhookSecret = _secretResolver.ResolveSecret(token);
+                BotWebhookSecretValidator.Validate(webhookSecret, _secretResolver.GetType().Name);
             }
 
             TelegramBotHost host = new(
-                token, webhookUrl, webhookPath,
+                token, webhookUrl, webhookPath, webhookSecret,
                 _serviceProvider, _registry, _loggerFactory);
 
             await host.StartAsync(cancellationToken);
@@ -189,6 +195,14 @@ namespace TqkLibrary.Telegram.BotKit
         /// <summary>Returns the host for the given token, or null if not added.</summary>
         public TelegramBotHost? GetHost(string token)
             => _hosts.TryGetValue(token, out TelegramBotHost? h) ? h : null;
+
+        /// <summary>
+        /// Returns the webhook-mode host registered under <paramref name="webhookPath"/>, or null.
+        /// Use it in the webhook endpoint to check the secret header via
+        /// <see cref="TelegramBotHost.IsValidSecretToken"/> before calling <see cref="HandleWebhookUpdateAsync(string, Update, CancellationToken)"/>.
+        /// </summary>
+        public TelegramBotHost? GetHostByWebhookPath(string webhookPath)
+            => _webhookHosts.TryGetValue(webhookPath, out TelegramBotHost? h) ? h : null;
 
         public bool IsRunning(string token)
             => _hosts.TryGetValue(token, out TelegramBotHost? h) && h.IsRunning;

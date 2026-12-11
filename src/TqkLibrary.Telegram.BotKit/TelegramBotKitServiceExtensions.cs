@@ -55,6 +55,9 @@ namespace TqkLibrary.Telegram.BotKit
             // Default webhook path = SHA-256(token) hex. Override by registering your own
             // IBotWebhookPathResolver before/after calling AddTelegramBotKit.
             services.TryAddSingleton<IBotWebhookPathResolver, DefaultBotWebhookPathResolver>();
+            // Default webhook secret_token = random per token per process (never derived from the
+            // token). Override with your own IBotWebhookSecretResolver, e.g. for multi-instance.
+            services.TryAddSingleton<IBotWebhookSecretResolver, DefaultBotWebhookSecretResolver>();
             return services;
         }
     }

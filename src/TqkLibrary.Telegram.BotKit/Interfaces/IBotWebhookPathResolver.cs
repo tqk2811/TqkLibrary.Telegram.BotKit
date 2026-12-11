@@ -2,9 +2,10 @@ namespace TqkLibrary.Telegram.BotKit
 {
     /// <summary>
     /// Computes a stable identifier from a bot token, used as the webhook URL path
-    /// segment AND the Telegram <c>secret_token</c>. The result must contain only
-    /// characters allowed by Telegram's secret_token (<c>A-Z a-z 0-9 _ -</c>) and be
-    /// 1-256 chars long.
+    /// segment (routing only). It is NOT the Telegram <c>secret_token</c> any more: that
+    /// comes from <see cref="IBotWebhookSecretResolver"/>, because the path is visible via
+    /// <c>getWebhookInfo</c> and is derivable from the token. The result must contain only
+    /// <c>A-Z a-z 0-9 _ -</c> and be 1-256 chars long.
     ///
     /// Override the default registration to customize the derivation (e.g. shorten the
     /// hash, switch to HMAC, prefix with an environment tag).
