@@ -21,7 +21,13 @@ namespace TqkLibrary.Telegram.BotKit
         {
             string? lang = _accessor?.Language;
             if (string.IsNullOrWhiteSpace(lang)) return null;
+            // predefinedOnly: on Linux (ICU) GetCultureInfo(name) accepts any well-formed tag (e.g. "xx-INVALID")
+            // instead of throwing, which would defeat the fallback.
+#if NET5_0_OR_GREATER
+            try { return CultureInfo.GetCultureInfo(lang, predefinedOnly: true); }
+#else
             try { return CultureInfo.GetCultureInfo(lang); }
+#endif
             catch (CultureNotFoundException) { return null; }
         }
     }
