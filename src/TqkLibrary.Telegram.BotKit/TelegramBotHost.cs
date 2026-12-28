@@ -31,7 +31,8 @@ namespace TqkLibrary.Telegram.BotKit
 
         /// <summary>
         /// Webhook URL path segment derived from the bot token by
-        /// <see cref="IBotWebhookPathResolver"/>. Used only for routing; it is NOT a secret.
+        /// <see cref="IBotWebhookPathResolver"/>. Used only for routing; it is NOT a secret, but the
+        /// library still keeps it out of the log.
         /// <c>null</c> in polling mode.
         /// </summary>
         public string? WebhookPath { get; }
@@ -107,7 +108,7 @@ namespace TqkLibrary.Telegram.BotKit
                     allowedUpdates: allowedUpdates,
                     secretToken: WebhookSecret,
                     cancellationToken: cancellationToken);
-                _logger.LogInformation("Bot {BotId} (@{Username}) webhook set: {Url}", BotId, me.Username, _webhookUrl);
+                LogWebhookSet(me.Username);
             }
             else
             {
@@ -123,6 +124,13 @@ namespace TqkLibrary.Telegram.BotKit
                 _logger.LogInformation("Bot {BotId} (@{Username}) started polling", BotId, me.Username);
             }
             IsRunning = true;
+        }
+
+        /// <summary>Logs the webhook URL with <see cref="WebhookPath"/> masked: readers of the log must not learn the webhook address.</summary>
+        internal void LogWebhookSet(string? username)
+        {
+            string baseUrl = _webhookUrl!.Substring(0, _webhookUrl.Length - WebhookPath!.Length);
+            _logger.LogInformation("Bot {BotId} (@{Username}) webhook set: {Url}", BotId, username, baseUrl + "***");
         }
 
         /// <summary>

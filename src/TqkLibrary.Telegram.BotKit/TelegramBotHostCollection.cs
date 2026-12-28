@@ -224,10 +224,10 @@ namespace TqkLibrary.Telegram.BotKit
             }
             else
             {
+                // The path itself is never logged (here and below): readers of the log must not learn a webhook address.
                 _logger.LogWarning(
-                    "HandleWebhookUpdateAsync: webhookPath '{Path}' not registered. " +
-                    "Use the overload with webhookBaseUrl to enable on-demand auto-start.",
-                    webhookPath);
+                    "HandleWebhookUpdateAsync: webhookPath not registered. " +
+                    "Use the overload with webhookBaseUrl to enable on-demand auto-start.");
             }
         }
 
@@ -245,19 +245,19 @@ namespace TqkLibrary.Telegram.BotKit
                 IBotTokenResolver? resolver = scope.ServiceProvider.GetService<IBotTokenResolver>();
                 if (resolver is null)
                 {
-                    _logger.LogWarning("HandleWebhookUpdateAsync: unknown webhookPath '{Path}' and IBotTokenResolver not registered", webhookPath);
+                    _logger.LogWarning("HandleWebhookUpdateAsync: unknown webhookPath and IBotTokenResolver not registered");
                     return;
                 }
 
                 string? token = await resolver.GetBotTokenAsync(webhookPath, cancellationToken);
                 if (token is null)
                 {
-                    _logger.LogWarning("HandleWebhookUpdateAsync: webhookPath '{Path}' not found in DB", webhookPath);
+                    _logger.LogWarning("HandleWebhookUpdateAsync: webhookPath not found by IBotTokenResolver");
                     return;
                 }
 
                 host = await AddAndStartWebhookAsync(token, webhookBaseUrl, cancellationToken);
-                _logger.LogInformation("Bot {BotId} started on-demand from webhook path {Path}", host.BotId, webhookPath);
+                _logger.LogInformation("Bot {BotId} started on-demand from a webhook update", host.BotId);
             }
 
             await host.ProcessUpdateAsync(update, cancellationToken);
